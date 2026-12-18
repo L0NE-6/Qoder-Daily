@@ -1,5 +1,12 @@
 # 更新日志
 
+## v1.0.25（2026-12-18）
+
+- 任务中心：活动列表里所有 `CLAIMABLE` 的 `CLAIM_BENEFIT` 活动逐个领取（含兑换码/券类、额外 Credits），兑换码写入报告。
+- Pro 升级包新增现行接口路径：`GET /sash/api/v1/me/pro-upgrade/eligibility` → `POST /sash/api/v1/me/pro-upgrade/claim`（额度回读），接口不存在时回退原 campaigns 发现逻辑。
+- 活动平台未下发每日活动时尝试旧版 `/sash/api/v1/me/daily-check-in/{status,claim}` 兜底。
+- 新增离线测试；既有签到/回读逻辑未变更。
+
 ## v1.0.24（2026-11-17）
 
 - `qoder_login.py` 不再禁用环境代理，默认读取系统 / `HTTP_PROXY` / `HTTPS_PROXY` 配置。

@@ -6,13 +6,13 @@
 
 **Qoder 中国版 / 国际版每日奖励领取工具，支持设备授权登录、双地区 UMID、多账号与 Token 轮换恢复**
 
-> 当前版本：**v1.0.24**（2026-11-17） · 认证方式：Access Token + Refresh Token + 地区设备身份
+> 当前版本：**v1.0.25**（2026-12-18） · 认证方式：Access Token + Refresh Token + 地区设备身份
 
 **[简体中文](README.md)** · [English](docs/README.en.md) · [繁體中文](docs/README.zh-Hant.md) · [日本語](docs/README.ja.md) · [한국어](docs/README.ko.md) · [Português (BR)](docs/README.pt-BR.md)
 
 双地区 · UMID · 设备授权 · Token 轮换 · 多账号 · 青龙 · Actions
 
-<img src="https://img.shields.io/badge/Version-v1.0.24-2ea44f?style=for-the-badge&logo=github" alt="Version v1.0.24" />
+<img src="https://img.shields.io/badge/Version-v1.0.25-2ea44f?style=for-the-badge&logo=github" alt="Version v1.0.25" />
 <img src="https://img.shields.io/github/stars/L0NE-6/Qoder-Daily?style=for-the-badge&label=Stars&color=FFC75F&logo=github" alt="Stars" />
 <img src="https://img.shields.io/badge/Python-3.8%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.8+" />
 <img src="https://img.shields.io/badge/Qinglong-ready-4EAA25?style=for-the-badge" alt="Qinglong" />
@@ -471,11 +471,11 @@ python -m py_compile qoder_daily.py qoder_login.py
 <a id="release"></a>
 ## 📦 版本与发布
 
-当前标签为 `v1.0.24`。发版时同步脚本版本、登录工具、README、测试与 Release 资产，禁止带入 token 状态文件。
+当前标签为 `v1.0.25`。发版时同步脚本版本、登录工具、README、测试与 Release 资产，禁止带入 token 状态文件。
 
 ### 📦 版本与发布
 
-- 当前发布版：`v1.0.24`（2026-11-17，登录工具代理支持与网络故障快速退出）。
+- 当前发布版：`v1.0.25`（2026-12-18，登录工具代理支持与网络故障快速退出）。
 - 历史版本保留在 [Releases](https://github.com/L0NE-6/Qoder-Daily/releases)。
 - 每个 Release 附带完整包、单文件脚本与 `SHA256SUMS.txt`。
 - 更新记录见 [CHANGELOG.md](CHANGELOG.md)。
@@ -523,3 +523,12 @@ python -m py_compile qoder_daily.py qoder_login.py
 <a href="https://star-history.com/#L0NE-6/Qoder-Daily&Date">
   <img src="https://api.star-history.com/svg?repos=L0NE-6/Qoder-Daily&type=Date" alt="Qoder-Daily Star History" />
 </a>
+
+---
+
+## 任务中心（v1.0.25）
+
+- 活动列表里所有 `CLAIMABLE` 的 `CLAIM_BENEFIT` 活动逐个领取（含兑换码 / 券类、额外 Credits），兑换码写入报告
+- Pro 升级包现行接口：`GET /sash/api/v1/me/pro-upgrade/eligibility` → `POST /sash/api/v1/me/pro-upgrade/claim`（额度回读）；接口不存在时回退 campaigns 发现
+- 活动平台未下发每日活动时尝试旧版 `/sash/api/v1/me/daily-check-in/{status,claim}` 兜底
+- 邀请好友任务与客户端新人体验任务依赖新用户 / 官方客户端行为，不在自动化范围

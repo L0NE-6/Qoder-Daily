@@ -4,7 +4,7 @@ import os
 import re
 import time
 import unittest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
@@ -1358,6 +1358,265 @@ class CampaignCoreTests(unittest.TestCase):
         self.assertIn("30 分钟", error)
         self.assertNotIn("凭证", error)
         self.assertNotIn("重新登录", error)
+
+    def test_campaign_is_claimable_task_matrix(self):
+        module = load_functions(
+            "campaign_is_claimable_task", "campaign_id_of", "first_text",
+            "campaign_is_active", "campaign_time_ms",
+            time=time, datetime=datetime, math=__import__("math"),
+            CN_TZ=timezone(timedelta(hours=8)),
+        )
+        now_ms = time.time() * 1000
+        base = {"campaignId": "c1", "actionType": "CLAIM_BENEFIT",
+                "claimStatus": "CLAIMABLE"}
+        self.assertTrue(module["campaign_is_claimable_task"](base, now_ms))
+        self.assertTrue(module["campaign_is_claimable_task"]({**base, "actionType": ""}, now_ms))
+        self.assertFalse(module["campaign_is_claimable_task"]({**base, "claimStatus": "CLAIMED"}, now_ms))
+        self.assertFalse(module["campaign_is_claimable_task"]({**base, "actionType": "VIEW_DETAILS"}, now_ms))
+        self.assertFalse(module["campaign_is_claimable_task"]({**base, "campaignId": ""}, now_ms))
+        self.assertFalse(module["campaign_is_claimable_task"](
+            {**base, "startAt": now_ms - 120000, "endAt": now_ms - 60000}, now_ms))
+        self.assertFalse(module["campaign_is_claimable_task"](None, now_ms))
+
+    def test_do_campaign_tasks_claims_all_claimable_and_reports_codes(self):
+        rows = [
+            {"campaignId": "daily", "actionType": "CLAIM_BENEFIT", "claimStatus": "CLAIMABLE",
+             "title": "每日签到", "benefit": {"kind": "CREDITS", "amount": 100}},
+            {"campaignId": "coupon", "actionType": "CLAIM_BENEFIT", "claimStatus": "CLAIMABLE",
+             "placements": [{"type": "POPUP", "content": {"zh": {"title": "新人任务奶茶免单卡"}}}],
+             "benefit": {"kind": "REDEMPTION_CODE", "amount": 1}},
+            {"campaignId": "done", "actionType": "CLAIM_BENEFIT", "claimStatus": "CLAIMED",
+             "benefit": {"kind": "CREDITS", "amount": 50}},
+            {"campaignId": "detail", "actionType": "VIEW_DETAILS", "claimStatus": "CLAIMABLE",
+             "benefit": {"kind": "", "amount": 0}},
+        ]
+        calls = []
+        verdicts = {
+            "daily": (200, {"data": {"status": "CLAIMED", "benefit": {"amount": 100}}}),
+            "coupon": (200, {"data": {"status": "CLAIMED", "redemptionCode": "TEA-CODE-1"}}),
+        }
+
+        def claim(account, campaign_id):
+            calls.append(campaign_id)
+            status, payload = verdicts[campaign_id]
+            return FakeResponse(status, payload)
+
+        module = load_functions(
+            "do_campaign_tasks", "campaign_is_claimable_task", "campaign_id_of",
+            "campaign_display_title", "campaign_is_active", "campaign_time_ms",
+            "first_text", "amount_of", "campaign_benefit", "claim_response_verdict",
+            "claim_redemption_code",
+            time=time, datetime=datetime, math=__import__("math"),
+            CN_TZ=timezone(timedelta(hours=8)),
+            CLAIM_FAILURE_TEXT={},
+            fetch_campaign_rows=lambda account: (rows, FakeResponse(), "", ""),
+            claim_campaign=claim,
+            json_of=lambda response: response.payload,
+        )
+        ok, count, message = module["do_campaign_tasks"]({"region": "cn"})
+        self.assertTrue(ok)
+        self.assertEqual(2, count)
+        self.assertEqual(["daily", "coupon"], calls)
+        self.assertIn("新人任务奶茶免单卡", message)
+        self.assertIn("TEA-CODE-1", message)
+        self.assertIn("+100", message)
+
+    def test_do_campaign_tasks_reports_failure_and_empty(self):
+        module = load_functions(
+            "do_campaign_tasks", "campaign_is_claimable_task", "campaign_id_of",
+            "campaign_display_title", "campaign_is_active", "campaign_time_ms",
+            "first_text", "amount_of", "campaign_benefit", "claim_response_verdict",
+            "claim_redemption_code",
+            time=time, datetime=datetime, math=__import__("math"),
+            CN_TZ=timezone(timedelta(hours=8)),
+            CLAIM_FAILURE_TEXT={"REDEMPTION_CODE_OUT_OF_STOCK": "今日名额已发完"},
+            fetch_campaign_rows=lambda account: ([], FakeResponse(), "", ""),
+            claim_campaign=lambda account, campaign_id: FakeResponse(200, {}),
+            json_of=lambda response: response.payload,
+        )
+        ok, count, message = module["do_campaign_tasks"]({"region": "cn"})
+        self.assertTrue(ok)
+        self.assertEqual(0, count)
+        self.assertIn("没有可领取", message)
+
+        rows = [{"campaignId": "coupon", "actionType": "CLAIM_BENEFIT",
+                 "claimStatus": "CLAIMABLE", "title": "奶茶免单卡",
+                 "benefit": {"kind": "REDEMPTION_CODE", "amount": 1}}]
+        module = load_functions(
+            "do_campaign_tasks", "campaign_is_claimable_task", "campaign_id_of",
+            "campaign_display_title", "campaign_is_active", "campaign_time_ms",
+            "first_text", "amount_of", "campaign_benefit", "claim_response_verdict",
+            "claim_redemption_code",
+            time=time, datetime=datetime, math=__import__("math"),
+            CN_TZ=timezone(timedelta(hours=8)),
+            CLAIM_FAILURE_TEXT={"REDEMPTION_CODE_OUT_OF_STOCK": "今日名额已发完"},
+            fetch_campaign_rows=lambda account: (rows, FakeResponse(), "", ""),
+            claim_campaign=lambda account, campaign_id: FakeResponse(200, {"data": {
+                "status": "NOT_ELIGIBLE", "failureCode": "REDEMPTION_CODE_OUT_OF_STOCK"}}),
+            json_of=lambda response: response.payload,
+        )
+        ok, count, message = module["do_campaign_tasks"]({"region": "cn"})
+        self.assertFalse(ok)
+        self.assertEqual(0, count)
+        self.assertIn("未成功 1 项", message)
+        self.assertIn("今日名额已发完", message)
+
+    def test_pro_upgrade_endpoint_eligible_claims_and_reads_delta(self):
+        requests_seen = []
+        quota = iter([1000.0, 2800.0])
+
+        def fake_request(method, url, headers=None, body=None, retries=3):
+            requests_seen.append((method, url, body))
+            if url.endswith("/pro-upgrade/eligibility"):
+                return FakeResponse(200, {"eligible": True})
+            return FakeResponse(200, {"status": "CLAIMED", "benefit": {"amount": 1800}})
+
+        module = load_functions(
+            "do_pro_upgrade_endpoint", "auth_dead_response", "first_text",
+            "amount_of", "claim_response_verdict", "json_of",
+            PRO_ELIGIBILITY_PATH="/sash/api/v1/me/pro-upgrade/eligibility",
+            PRO_CLAIM_PATH="/sash/api/v1/me/pro-upgrade/claim",
+            CLAIM_FAILURE_TEXT={},
+            risky_sash_headers=lambda account, uid="": ({"authorization": "Bearer x"}, None),
+            request=fake_request,
+            quota_total_remaining=lambda account: next(quota),
+            json_of=lambda response: response.payload,
+            time=type("T", (), {"sleep": staticmethod(lambda s: None)}),
+        )
+        ok, new, message, available = module["do_pro_upgrade_endpoint"]({
+            "region": "cn", "base": "https://example.test", "access": "dt-1"})
+        self.assertTrue(ok)
+        self.assertTrue(new)
+        self.assertTrue(available)
+        self.assertIn("+1800", message)
+        self.assertEqual("POST", requests_seen[1][0])
+        self.assertEqual("https://example.test/sash/api/v1/me/pro-upgrade/claim", requests_seen[1][1])
+        self.assertEqual({}, requests_seen[1][2])
+
+    def test_pro_upgrade_endpoint_unavailable_ineligible_and_already(self):
+        module = load_functions(
+            "do_pro_upgrade_endpoint", "auth_dead_response", "first_text",
+            "amount_of", "claim_response_verdict", "json_of",
+            PRO_ELIGIBILITY_PATH="/sash/api/v1/me/pro-upgrade/eligibility",
+            PRO_CLAIM_PATH="/sash/api/v1/me/pro-upgrade/claim",
+            CLAIM_FAILURE_TEXT={},
+            risky_sash_headers=lambda account, uid="": ({}, None),
+            request=lambda method, url, headers=None, body=None, retries=3: FakeResponse(404, {}),
+            quota_total_remaining=lambda account: None,
+            json_of=lambda response: response.payload,
+            json=json, time=time,
+        )
+        result = module["do_pro_upgrade_endpoint"]({"region": "cn", "base": "https://example.test"})
+        self.assertEqual((True, False, False), (result[0], result[1], result[3]))
+
+        module = load_functions(
+            "do_pro_upgrade_endpoint", "auth_dead_response", "first_text",
+            "amount_of", "claim_response_verdict", "json_of",
+            PRO_ELIGIBILITY_PATH="/sash/api/v1/me/pro-upgrade/eligibility",
+            PRO_CLAIM_PATH="/sash/api/v1/me/pro-upgrade/claim",
+            CLAIM_FAILURE_TEXT={},
+            risky_sash_headers=lambda account, uid="": ({}, None),
+            request=lambda method, url, headers=None, body=None, retries=3: FakeResponse(
+                200, {"eligible": False}),
+            quota_total_remaining=lambda account: None,
+            json_of=lambda response: response.payload,
+            json=json, time=time,
+        )
+        result = module["do_pro_upgrade_endpoint"]({"region": "cn", "base": "https://example.test"})
+        self.assertEqual((True, False, True), (result[0], result[1], result[3]))
+
+        calls = []
+
+        def fake_request(method, url, headers=None, body=None, retries=3):
+            calls.append(method)
+            if method == "GET":
+                return FakeResponse(200, {"eligible": True})
+            return FakeResponse(409, {"failureCode": "ALREADY_CLAIMED"})
+
+        module = load_functions(
+            "do_pro_upgrade_endpoint", "auth_dead_response", "first_text",
+            "amount_of", "claim_response_verdict", "json_of",
+            PRO_ELIGIBILITY_PATH="/sash/api/v1/me/pro-upgrade/eligibility",
+            PRO_CLAIM_PATH="/sash/api/v1/me/pro-upgrade/claim",
+            CLAIM_FAILURE_TEXT={},
+            risky_sash_headers=lambda account, uid="": ({}, None),
+            request=fake_request,
+            quota_total_remaining=lambda account: None,
+            json_of=lambda response: response.payload,
+            json=json, time=time,
+        )
+        result = module["do_pro_upgrade_endpoint"]({"region": "cn", "base": "https://example.test"})
+        self.assertEqual((True, False, True), (result[0], result[1], result[3]))
+        self.assertIn("已领取过", result[2])
+        self.assertEqual(["GET", "POST"], calls)
+
+    def test_legacy_checkin_claim_status_and_unavailable(self):
+        module = load_functions(
+            "do_legacy_checkin", "auth_dead_response", "first_text", "amount_of",
+            "json_of",
+            DAILY_CHECKIN_STATUS_PATH="/sash/api/v1/me/daily-check-in/status",
+            DAILY_CHECKIN_CLAIM_PATH="/sash/api/v1/me/daily-check-in/claim",
+            sash_headers=lambda token: {"authorization": "Bearer %s" % token},
+            request=lambda method, url, headers=None, body=None, retries=3: FakeResponse(404, {}),
+            quota_total_remaining=lambda account: None,
+            json_of=lambda response: response.payload,
+            time=time,
+        )
+        ok, new, message = module["do_legacy_checkin"](
+            {"region": "cn", "base": "https://example.test", "access": "dt-1"})
+        self.assertTrue(ok)
+        self.assertFalse(new)
+        self.assertIn("未开放", message)
+
+        calls = []
+
+        def fake_request(method, url, headers=None, body=None, retries=3):
+            calls.append((method, url))
+            if method == "GET":
+                return FakeResponse(200, {"status": "CLAIMABLE"})
+            return FakeResponse(200, {"rewardCredits": 100})
+
+        module = load_functions(
+            "do_legacy_checkin", "auth_dead_response", "first_text", "amount_of",
+            "json_of",
+            DAILY_CHECKIN_STATUS_PATH="/sash/api/v1/me/daily-check-in/status",
+            DAILY_CHECKIN_CLAIM_PATH="/sash/api/v1/me/daily-check-in/claim",
+            sash_headers=lambda token: {"authorization": "Bearer %s" % token},
+            request=fake_request,
+            quota_total_remaining=lambda account: 100,
+            json_of=lambda response: response.payload,
+            time=type("T", (), {
+                "sleep": staticmethod(lambda s: None),
+                "time": staticmethod(time.time),
+                "gmtime": staticmethod(time.gmtime),
+                "strftime": staticmethod(time.strftime),
+            }),
+        )
+        ok, new, message = module["do_legacy_checkin"](
+            {"region": "cn", "base": "https://example.test", "access": "dt-1"})
+        self.assertTrue(ok)
+        self.assertTrue(new)
+        self.assertIn("旧版签到成功", message)
+        self.assertEqual(2, len(calls))
+
+        today = time.time()
+        module = load_functions(
+            "do_legacy_checkin", "auth_dead_response", "first_text", "amount_of",
+            "json_of",
+            DAILY_CHECKIN_STATUS_PATH="/sash/api/v1/me/daily-check-in/status",
+            DAILY_CHECKIN_CLAIM_PATH="/sash/api/v1/me/daily-check-in/claim",
+            sash_headers=lambda token: {"authorization": "Bearer %s" % token},
+            request=lambda method, url, headers=None, body=None, retries=3: FakeResponse(
+                200, {"status": "CLAIMED", "lastClaimedAt": today}),
+            quota_total_remaining=lambda account: None,
+            json_of=lambda response: response.payload,
+            time=time,
+        )
+        ok, new, message = module["do_legacy_checkin"](
+            {"region": "cn", "base": "https://example.test", "access": "dt-1"})
+        self.assertTrue(ok)
+        self.assertFalse(new)
+        self.assertIn("今日已签到", message)
 
 
 if __name__ == "__main__":
